@@ -17,7 +17,10 @@ class InputInjectionHandler(private val context: Context) {
 
         companion object {
         var instance: AccessibilityService? = null
-        
+
+        /** Tiempo sin soltar ni moverse tras el cual se baja el dedo virtual (pulsación larga). */
+        private const val HOLD_MS = 350L
+
         var streamWidth: Int = 1080
         var streamHeight: Int = 2336
         
@@ -71,6 +74,133 @@ class InputInjectionHandler(private val context: Context) {
     private var lastDispatchedTime = 0L
     private var lastMoveCoords: Pair<Float, Float>? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
+    // ── Gesto continuo encadenado (API 26+) ──────────────────────────────────
+    // Cada dispatchGesture independiente cancela el anterior, así que un arrastre hecho con
+    // varios despachos nunca llega a completarse. La forma correcta es continueStroke(): cada
+    // segmento continúa el trazo anterior y solo se despacha cuando el previo terminó.
+    private val chainLock = Any()
+    private var chainStroke: GestureDescription.StrokeDescription? = null
+    private var chainInFlight = false
+    private var chainX = 0f
+    private var chainY = 0f
+    private var queuedTarget: Pair<Float, Float>? = null
+    private var queuedUp = false
+
+    // El dedo virtual NO se baja de inmediato: un clic se reproduce como un toque único con la
+    // misma duración (si no, la latencia entre segmentos lo convierte en pulsación larga y el
+    // launcher abre el menú de la app). Solo se pasa al trazo continuo si hay movimiento
+    // (arrastre) o si se mantiene presionado más de HOLD_MS (pulsación larga / arrastrar icono).
+    private val holdHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingDown = false
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private val holdRunnable = Runnable { synchronized(chainLock) { if (pendingDown) beginChain() } }
+
+    private fun chainDown(x: Float, y: Float) = synchronized(chainLock) {
+        chainReset()
+        downX = x; downY = y; downTime = SystemClock.uptimeMillis()
+        pendingDown = true
+        isGestureActive = true
+        holdHandler.removeCallbacks(holdRunnable)
+        holdHandler.postDelayed(holdRunnable, HOLD_MS)
+    }
+
+    /** Baja el dedo virtual en el punto de contacto y deja el trazo abierto. Con chainLock tomado. */
+    private fun beginChain() {
+        pendingDown = false
+        holdHandler.removeCallbacks(holdRunnable)
+        chainX = downX; chainY = downY
+        queuedTarget = null; queuedUp = false
+        val stroke = GestureDescription.StrokeDescription(Path().apply { moveTo(downX, downY) }, 0, 1, true)
+        chainStroke = stroke
+        chainDispatch(stroke)
+    }
+
+    private fun chainMove(x: Float, y: Float) = synchronized(chainLock) {
+        if (pendingDown) {
+            val dx = x - downX; val dy = y - downY
+            // Dentro de la tolerancia sigue siendo un clic (el ratón tiembla un poco).
+            if (dx * dx + dy * dy <= touchSlop * touchSlop * 4) return@synchronized
+            beginChain()
+        }
+        if (chainStroke == null) return@synchronized
+        queuedTarget = Pair(x, y) // gana el último; se descartan los intermedios
+        chainPump()
+    }
+
+    private fun chainUp() = synchronized(chainLock) {
+        if (pendingDown) {
+            // Clic o pulsación sostenida sin movimiento: toque único con la duración real.
+            pendingDown = false
+            holdHandler.removeCallbacks(holdRunnable)
+            isGestureActive = false
+            val elapsed = (SystemClock.uptimeMillis() - downTime).coerceIn(20L, 1500L)
+            dispatchPath(Path().apply { moveTo(downX, downY) }, 0, elapsed)
+            return@synchronized
+        }
+        if (chainStroke == null) { isGestureActive = false; return@synchronized }
+        queuedUp = true
+        chainPump()
+    }
+
+    /** Despacha el siguiente segmento si no hay uno en curso. Llamar con chainLock tomado. */
+    private fun chainPump() {
+        if (chainInFlight) return
+        val prev = chainStroke ?: return
+        val target = queuedTarget
+        val next: GestureDescription.StrokeDescription
+        if (target != null) {
+            queuedTarget = null
+            val path = Path().apply { moveTo(chainX, chainY); lineTo(target.first, target.second) }
+            chainX = target.first; chainY = target.second
+            next = prev.continueStroke(path, 0, 30, !queuedUp)
+        } else if (queuedUp) {
+            next = prev.continueStroke(Path().apply { moveTo(chainX, chainY) }, 0, 1, false)
+        } else return
+
+        if (queuedUp && target == null) {
+            // Segmento final: el trazo termina aquí.
+            chainStroke = null; isGestureActive = false; queuedUp = false
+        } else if (queuedUp) {
+            // Se envió el último movimiento ya como final (willContinue=false).
+            chainStroke = null; isGestureActive = false; queuedUp = false
+        } else {
+            chainStroke = next
+        }
+        chainDispatch(next)
+    }
+
+    private fun chainDispatch(stroke: GestureDescription.StrokeDescription) {
+        val service = instance
+        if (service == null) { chainReset(); return }
+        chainInFlight = true
+        val ok = try {
+            service.dispatchGesture(
+                GestureDescription.Builder().addStroke(stroke).build(),
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(g: GestureDescription?) {
+                        synchronized(chainLock) { chainInFlight = false; chainPump() }
+                    }
+                    override fun onCancelled(g: GestureDescription?) {
+                        Log.w(TAG, "Gesto cancelado por el sistema")
+                        synchronized(chainLock) { chainReset() }
+                    }
+                }, null
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error despachando gesto", e); false
+        }
+        if (!ok) { Log.w(TAG, "dispatchGesture devolvió false"); chainReset() }
+    }
+
+    private fun chainReset() {
+        pendingDown = false
+        holdHandler.removeCallbacks(holdRunnable)
+        chainInFlight = false; chainStroke = null
+        queuedTarget = null; queuedUp = false; isGestureActive = false
+    }
 
     fun processInput(jsonParams: String?): ExecutionResult {
         if (instance == null) {
@@ -131,6 +261,11 @@ class InputInjectionHandler(private val context: Context) {
         if (event.x == null || event.y == null) return ExecutionResult.failure("Coordenadas inválidas")
         val (realX, realY) = mapCoordinates(event.x, event.y)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            chainDown(realX, realY)
+            return ExecutionResult.success("""{"injected":"down"}""")
+        }
+
         isGestureActive = true
         lastMoveCoords = Pair(realX, realY)
         gestureStartTime = SystemClock.uptimeMillis()
@@ -150,6 +285,10 @@ class InputInjectionHandler(private val context: Context) {
     private fun handleTouchMove(event: InputEvent): ExecutionResult {
         if (!isGestureActive || event.x == null || event.y == null) return ExecutionResult.success("{}")
         val (realX, realY) = mapCoordinates(event.x, event.y)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            chainMove(realX, realY)
+            return ExecutionResult.success("{}")
+        }
         val prev = lastMoveCoords ?: return ExecutionResult.success("{}")
 
         //val dx = realX - prev.first
@@ -178,6 +317,10 @@ class InputInjectionHandler(private val context: Context) {
 
     private fun handleTouchUp(event: InputEvent): ExecutionResult {
         if (!isGestureActive) return ExecutionResult.success("{}")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            chainUp()
+            return ExecutionResult.success("""{"injected":"up"}""")
+        }
         isGestureActive = false
         val last = lastMoveCoords
 
