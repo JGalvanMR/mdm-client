@@ -7,6 +7,7 @@ import androidx.core.app.NotificationCompat
 import com.mdm.client.commands.CommandExecutor
 import com.mdm.client.commands.handlers.ScreenStreamHandler
 import com.mdm.client.core.*
+import com.mdm.client.data.models.CommandType
 import com.mdm.client.data.network.*
 import com.mdm.client.data.network.ApiClient
 import com.mdm.client.data.prefs.DevicePrefs
@@ -171,8 +172,11 @@ class MdmPollingService : Service() {
         // ★ FIX CRÍTICO: Reutilizar la misma instancia si ya existe.
         // Si creamos MdmWebSocketClient() aquí dentro, el isConnecting interno no sirve de nada
         // porque siempre será un objeto nuevo.
-        if (!::wsClient.isInitialized) {
+        // También se recrea si el token cambió (re-registro tras un 401/403).
+        if (!::wsClient.isInitialized || wsToken != token) {
+            if (::wsClient.isInitialized) wsClient.disconnect()
             wsClient = MdmWebSocketClient(token, this)
+            wsToken = token
         }
 
         wsClient.connect(
@@ -203,18 +207,92 @@ class MdmPollingService : Service() {
                         isWsConnecting = false // Liberar el bloqueo
                         updateNotification("Error WS: $error", isError = true)
                     }
+
+                    override fun onAuthRejected() {
+                        reRegisterAfterAuthRejected()
+                    }
                 }
         )
+    }
+
+    private var wsToken: String? = null
+    private var lastReRegisterAtMs = 0L
+
+    /**
+     * El servidor rechazó el token (401/403): fue revocado, el dispositivo se borró o la BD se
+     * reinició. Se descarta la sesión y se registra de nuevo para obtener un token válido.
+     * Si el dispositivo está desactivado a propósito, el servidor devolverá un token inactivo y
+     * volverá a rechazarlo; por eso hay un mínimo de [REREGISTER_MIN_INTERVAL_MS] entre intentos.
+     */
+    private fun reRegisterAfterAuthRejected() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastReRegisterAtMs != 0L && now - lastReRegisterAtMs < REREGISTER_MIN_INTERVAL_MS) {
+            MdmLog.w("MdmPollingService", "Token rechazado otra vez; se espera antes de re-registrar")
+            return
+        }
+        lastReRegisterAtMs = now
+
+        scope.launch {
+            MdmLog.w("MdmPollingService", "Token rechazado por el servidor: re-registrando dispositivo")
+            isWsConnecting = false
+            prefs.clearSession()
+            // connectWS() obtiene el token nuevo (o vuelve a registrar si aún no hay) y crea un cliente nuevo.
+            connectWS()
+        }
     }
 
     // ════════════════════════════════════════════════════════════════════════
     // EJECUCIÓN DE COMANDOS
     // ════════════════════════════════════════════════════════════════════════
 
+    /**
+     * Ejecuta un comando garantizando que SIEMPRE se reporte un resultado:
+     * - cualquier excepción de un handler se convierte en un fallo reportable;
+     * - un handler colgado se corta por timeout (runInterruptible interrumpe el hilo bloqueado).
+     * Sin esto, un comando que lanzaba o se colgaba quedaba en estado "Sent" para siempre.
+     */
     private suspend fun executeCommand(cmd: WsCommandMessage) {
-        val result = executor.execute(cmd.commandType, cmd.parameters)
-        wsClient.sendResult(cmd.commandId, result.success, result.resultJson, result.errorMessage)
+        val timeoutMs = commandTimeoutMs(cmd.commandType)
+        val result =
+                try {
+                    withTimeoutOrNull(timeoutMs) {
+                        runInterruptible(Dispatchers.IO) {
+                            executor.execute(cmd.commandType, cmd.parameters)
+                        }
+                    }
+                            ?: ExecutionResult.failure(
+                                    "Tiempo de espera agotado (${timeoutMs / 1000}s) ejecutando ${cmd.commandType}"
+                            )
+                } catch (e: CancellationException) {
+                    throw e // el servicio se está cerrando: no es un fallo del comando
+                } catch (e: Throwable) {
+                    MdmLog.e("MdmPollingService", "Error ejecutando ${cmd.commandType}", e)
+                    ExecutionResult.failure(
+                            "Error interno ejecutando ${cmd.commandType}: " +
+                                    "${e.javaClass.simpleName}: ${e.message?.take(200) ?: "sin detalle"}"
+                    )
+                }
+
+        val sent =
+                wsClient.sendResult(
+                        cmd.commandId, result.success, result.resultJson, result.errorMessage
+                )
+        if (!sent) {
+            MdmLog.w(
+                    "MdmPollingService",
+                    "Resultado del comando ${cmd.commandId} NO enviado (WS caído)"
+            )
+        }
     }
+
+    /** Tiempo máximo por comando. Los que descargan o esperan al usuario necesitan más margen. */
+    private fun commandTimeoutMs(commandType: String): Long =
+            when (commandType) {
+                CommandType.INSTALL_APP -> 180_000L
+                CommandType.UNINSTALL_APP, CommandType.CLEAR_APP_DATA -> 60_000L
+                CommandType.GET_LOCATION, CommandType.TAKE_SCREENSHOT -> 45_000L
+                else -> 30_000L
+            }
 
     // ════════════════════════════════════════════════════════════════════════
     // POLLING (FALLBACK)
@@ -236,8 +314,12 @@ class MdmPollingService : Service() {
     // HEARTBEAT (cada 60s cuando WS activo)
     // ════════════════════════════════════════════════════════════════════════
 
+    private var heartbeatJob: Job? = null
+
     private fun startHeartbeat() {
-        scope.launch {
+        // Un solo bucle de heartbeat: antes cada reconexión añadía otro y se multiplicaban los STATUS.
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
             while (isRunning && isWsMode) {
                 val collector = TelemetryCollector(this@MdmPollingService)
                 val telemetry = collector.collect()
@@ -271,5 +353,10 @@ class MdmPollingService : Service() {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Mínimo entre re-registros por token rechazado (evita bucles con dispositivos desactivados). */
+        const val REREGISTER_MIN_INTERVAL_MS = 5 * 60_000L
     }
 }

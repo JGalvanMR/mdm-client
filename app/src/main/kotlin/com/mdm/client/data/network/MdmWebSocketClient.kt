@@ -11,7 +11,6 @@ import com.mdm.client.BuildConfig
 import com.mdm.client.commands.handlers.InputInjectionHandler
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.pow
 import okhttp3.*
 import okio.ByteString
 
@@ -45,6 +44,9 @@ interface WsEventListener {
     fun onDisconnected(reason: String)
     fun onCommand(msg: WsCommandMessage)
     fun onError(error: String)
+
+    /** El servidor rechazó el token del dispositivo (401/403): hay que limpiar sesión y re-registrarse. */
+    fun onAuthRejected() {}
 }
 
 class MdmWebSocketClient(
@@ -80,19 +82,24 @@ class MdmWebSocketClient(
 
     private val isConnecting = AtomicBoolean(false)
 
-    private var reconnectAttempts = 0
-    private val maxReconnectDelay = 60_000L
-    private var shouldReconnect = true
+    // Backoff y decisiones de reintento: ver ReconnectPolicy (probada con JUnit).
+    private val policy = ReconnectPolicy()
 
-    private fun getReconnectDelay(): Long {
-        val delay = (2.0.pow(reconnectAttempts.toDouble()) * 1000L).toLong()
-        return delay.coerceAtMost(maxReconnectDelay)
+    // Un único reintento pendiente a la vez: el anterior se cancela antes de programar otro
+    // (antes cada desconexión encolaba el suyo y podían abrirse sockets paralelos).
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val reconnectRunnable = Runnable {
+        if (!isConnected && policy.shouldReconnect) {
+            policy.recordAttempt()
+            performConnection()
+        }
     }
 
     fun connect(eventListener: WsEventListener) {
         if (isConnected || isConnecting.getAndSet(true)) return
         listener = eventListener
-        shouldReconnect = true
+        policy.start()
         performConnection()
     }
 
@@ -108,7 +115,7 @@ class MdmWebSocketClient(
                             override fun onOpen(ws: WebSocket, response: Response) {
                                 isConnected = true
                                 isConnecting.set(false)
-                                reconnectAttempts = 0
+                                policy.onConnected()
                                 Log.i(TAG, "WS conectado")
                                 listener?.onConnected()
                             }
@@ -118,51 +125,46 @@ class MdmWebSocketClient(
                             }
 
                             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-    // ★ FIX CRÍTICO: Si el servidor cerró porque fue reemplazada, NO reintentar.
-    // Si reconectamos aquí, generaremos un bucle infinito que DDosea el servidor.
-    if (code == 1008 && reason.contains("Replaced", ignoreCase = true)) {
-        Log.w(TAG, "Conexión reemplazada por otra instancia. Deteniendo reconexiones.")
-        isConnected = false
-        isConnecting.set(false)
-        shouldReconnect = false // Matamos el loop
-        listener?.onDisconnected(reason)
-        return
-    }
-    
-    handleDisconnect(reason)
-}
+                                handleDisconnect(reason, policy.onClosed(code, reason))
+                            }
 
                             override fun onFailure(
                                     ws: WebSocket,
                                     t: Throwable,
                                     response: Response?
                             ) {
-                                handleDisconnect(t.message ?: "unknown_error")
+                                Log.w(TAG, "WS onFailure: ${t.javaClass.simpleName}: ${t.message} (http=${response?.code})")
+                                handleDisconnect(
+                                        t.message ?: "unknown_error",
+                                        policy.onFailure(response?.code)
+                                )
                             }
                         }
                 )
     }
 
-    private fun handleDisconnect(reason: String) {
+    private fun handleDisconnect(reason: String, outcome: ReconnectPolicy.Outcome) {
         isConnected = false
         isConnecting.set(false)
         listener?.onDisconnected(reason)
 
-        if (!shouldReconnect) return
-
-        val delay = getReconnectDelay()
-        Log.w(TAG, "Reintentando WS en ${delay}ms")
-
-        Handler(Looper.getMainLooper())
-                .postDelayed(
-                        {
-                            if (!isConnected && shouldReconnect) {
-                                reconnectAttempts++
-                                performConnection()
-                            }
-                        },
-                        delay
-                )
+        when (outcome) {
+            ReconnectPolicy.Outcome.STOP_REPLACED ->
+                    // Reconectar haría que las dos instancias se expulsen mutuamente en bucle.
+                    Log.w(TAG, "Conexión reemplazada por otra instancia. Deteniendo reconexiones.")
+            ReconnectPolicy.Outcome.STOP_AUTH_REJECTED -> {
+                // Reintentar con el mismo token nunca funcionará: que el servicio se re-registre.
+                Log.w(TAG, "Servidor rechazó el token (401/403). Deteniendo reconexiones.")
+                listener?.onAuthRejected()
+            }
+            ReconnectPolicy.Outcome.RETRY -> {
+                if (!policy.shouldReconnect) return // disconnect() explícito
+                val delay = policy.nextDelayMs()
+                Log.w(TAG, "Reintentando WS en ${delay}ms")
+                mainHandler.removeCallbacks(reconnectRunnable)
+                mainHandler.postDelayed(reconnectRunnable, delay)
+            }
+        }
     }
 
     private fun handleIncoming(text: String) {
@@ -173,6 +175,10 @@ class MdmWebSocketClient(
             when (type.uppercase()) {
                 "COMMAND" -> listener?.onCommand(gson.fromJson(text, WsCommandMessage::class.java))
                 "PING" -> sendJson("""{"type":"PONG"}""")
+                // Señalización WebRTC retransmitida por el servidor desde el panel
+                "RTC_REQUEST", "RTC_ANSWER", "RTC_ICE" ->
+                    com.mdm.client.webrtc.WebRtcScreenStreamer.onSignal(type, text)
+                "STOP_SCREEN_STREAM" -> com.mdm.client.webrtc.WebRtcScreenStreamer.stop()
                 "INPUT" -> {
                     val result = inputHandler.processInput(text)
                     if (!result.success) {
@@ -229,7 +235,8 @@ class MdmWebSocketClient(
     }
 
     fun disconnect() {
-        shouldReconnect = false
+        policy.stop()
+        mainHandler.removeCallbacks(reconnectRunnable)
         webSocket?.close(1000, null)
         webSocket = null
         isConnected = false
