@@ -7,6 +7,7 @@ object Constants {
     const val NOTIF_CHANNEL_ALERTS = "mdm_alerts_channel"
     const val NOTIF_ID_SERVICE = 1001
     const val NOTIF_ID_ALERT = 1002
+    const val NOTIF_ID_CAPTURE = 1003
 
     // ── Broadcasts internos ────────────────────────────────────────────────────
     const val ACTION_START_KIOSK = "com.mdm.client.ACTION_START_KIOSK"
@@ -39,5 +40,4 @@ object Constants {
     const val KEY_LAST_POLL_TS = "last_poll_timestamp"
     const val KEY_LAST_SYNC_TS = "last_sync_timestamp"
     const val KEY_REGISTRATION_RETRY = "registration_retry_count"
-    const val GRANT_SCREEN_CAPTURE = "GRANT_SCREEN_CAPTURE"
 }

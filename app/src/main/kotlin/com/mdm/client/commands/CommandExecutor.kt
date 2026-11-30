@@ -2,14 +2,12 @@
 package com.mdm.client.commands
 
 import android.content.Context
-import android.content.Intent
 import com.google.gson.JsonParser
 import com.mdm.client.commands.handlers.*
 import com.mdm.client.core.ExecutionResult
 import com.mdm.client.core.MdmLog
 import com.mdm.client.data.models.CommandType
 import com.mdm.client.device.DeviceOwnerChecker
-import com.mdm.client.service.MdmPollingService
 
 class CommandExecutor(private val context: Context) {
 
@@ -97,20 +95,9 @@ class CommandExecutor(private val context: Context) {
                     CommandType.SET_PASSWORD_POLICY -> passwordPolicyHandler.execute(parametersJson)
                     CommandType.START_SCREEN_STREAM -> screenStreamHandler.start(parametersJson)
                     CommandType.STOP_SCREEN_STREAM -> screenStreamHandler.stop()
-                    "INPUT" -> {
-                        // Input remoto desde el panel web
-                        val inputHandler = InputInjectionHandler(context)
-                        inputHandler.processInput(parametersJson)
-                    }
-                    CommandType.GRANT_SCREEN_CAPTURE -> { // Llamar al servicio para lanzar la
-                        // actividad
-                        val intent =
-                                Intent(context, MdmPollingService::class.java).apply {
-                                    action = "ACTION_GRANT_SCREEN_CAPTURE"
-                                }
-                        context.startService(intent)
-                        ExecutionResult.success("""{"status":"permission_requested"}""")
-                    }
+                    // El input remoto (INPUT) NO es un comando: llega por WebSocket directo a
+                    // InputInjectionHandler desde MdmWebSocketClient. GRANT_SCREEN_CAPTURE se eliminó:
+                    // el permiso lo gestiona ScreenCapturePermissionActivity al iniciar el stream.
                     else -> ExecutionResult.failure("Comando no implementado: $commandType")
                 }
 

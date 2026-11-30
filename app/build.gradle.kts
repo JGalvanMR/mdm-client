@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -23,6 +25,22 @@ android {
         buildConfigField("long", "RETRY_DELAY_MS", "5000L")
         buildConfigField("int", "CONNECT_TIMEOUT_SECONDS", "10")
         buildConfigField("int", "READ_TIMEOUT_SECONDS", "20")
+
+        // ── WebRTC (ICE) ──────────────────────────────────────────────────────
+        // TURN es necesario cuando dispositivo y panel no comparten red (NAT simétrico, 4G).
+        // Se leen de local.properties (no versionado): webrtc.stun.url, webrtc.turn.url,
+        // webrtc.turn.user, webrtc.turn.pass. Ej.: webrtc.turn.url=turn:turn.tudominio.com:3478
+        val localProps = Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.exists()) f.inputStream().use { load(it) }
+        }
+        fun iceProp(key: String, default: String = "") =
+            "\"" + (localProps.getProperty(key) ?: default).replace("\"", "") + "\""
+
+        buildConfigField("String", "STUN_URL", iceProp("webrtc.stun.url", "stun:stun.l.google.com:19302"))
+        buildConfigField("String", "TURN_URL", iceProp("webrtc.turn.url"))
+        buildConfigField("String", "TURN_USER", iceProp("webrtc.turn.user"))
+        buildConfigField("String", "TURN_PASS", iceProp("webrtc.turn.pass"))
     }
 
     buildFeatures {
@@ -85,6 +103,9 @@ dependencies {
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     implementation("com.squareup.okio:okio:3.6.0")
 
+    // Pruebas unitarias (JVM, sin dispositivo)
+    testImplementation("junit:junit:4.13.2")
+
     // JSON
     implementation("com.google.code.gson:gson:2.10.1")
 
@@ -95,6 +116,9 @@ dependencies {
     // Seguridad: cifrado de prefs
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.google.android.gms:play-services-location:21.1.0")
+
+    // WebRTC (binarios precompilados de libwebrtc, paquete org.webrtc)
+    implementation("io.getstream:stream-webrtc-android:1.3.8")
 }
 
 // ── Resolución de dependencias ──────────────────────────────────────────────

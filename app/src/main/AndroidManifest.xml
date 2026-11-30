@@ -50,7 +50,7 @@
 
         <activity
             android:name=".ui.ScreenCapturePermissionActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
@@ -95,7 +95,13 @@
             android:name=".service.MdmPollingService"
             android:exported="false"
             android:stopWithTask="false"
-            android:foregroundServiceType="connectedDevice|mediaProjection|dataSync" />
+            android:foregroundServiceType="connectedDevice|dataSync" />
+
+        <!-- Captura de pantalla (WebRTC). Tipo mediaProjection SOLO aquí; ver ScreenCaptureService. -->
+        <service
+            android:name=".service.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".service.MdmAccessibilityService"

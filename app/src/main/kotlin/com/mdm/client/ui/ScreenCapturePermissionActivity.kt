@@ -5,8 +5,7 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.util.Log
-import com.mdm.client.commands.handlers.ScreenStreamHandler
-import com.mdm.client.utils.MediaProjectionHolder
+import com.mdm.client.service.ScreenCaptureService
 
 class ScreenCapturePermissionActivity : Activity() {
     private lateinit var mediaProjectionManager: MediaProjectionManager
@@ -21,15 +20,10 @@ class ScreenCapturePermissionActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == REQUEST_CODE && resultCode == RESULT_OK && data != null) {
-            val projection = mediaProjectionManager.getMediaProjection(resultCode, data)
-            MediaProjectionHolder.instance = projection
-
-            // Obtener los parámetros guardados en el handler
-            val handler = ScreenStreamHandler(applicationContext)
-            handler.onPermissionGranted(
-                    projection,
-                    null
-            ) // Los parámetros ya están en pendingParams
+            // No llamar getMediaProjection() aquí: WebRTC (ScreenCapturerAndroid) lo hace
+            // internamente y Android 14 solo permite consumir este Intent una vez.
+            // La captura corre en un servicio foreground de tipo mediaProjection (requisito Android 14).
+            ScreenCaptureService.start(applicationContext, data)
         } else {
             Log.w("ScreenCapture", "Permiso de captura denegado")
         }

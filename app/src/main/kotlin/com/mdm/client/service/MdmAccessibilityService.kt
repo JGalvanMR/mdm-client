@@ -6,10 +6,9 @@ import android.os.Build
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import com.mdm.client.commands.handlers.InputInjectionHandler
 import com.mdm.client.core.MdmLog
 import java.io.ByteArrayOutputStream
-import android.util.Log
-import com.mdm.client.commands.handlers.InputInjectionHandler
 
 class MdmAccessibilityService : AccessibilityService() {
 
@@ -27,14 +26,14 @@ class MdmAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         isServiceReady = true
-		InputInjectionHandler.instance = this
+        InputInjectionHandler.instance = this
         MdmLog.i(TAG, "Servicio de accesibilidad conectado.")
     }
 
     override fun onDestroy() {
         isServiceReady = false
         instance = null
-		InputInjectionHandler.instance = null
+        InputInjectionHandler.instance = null
         super.onDestroy()
     }
 

@@ -19,3 +19,6 @@
 -keep class com.mdm.client.receiver.** { *; }
 -keep class com.mdm.client.service.** { *; }
 -keep class com.mdm.client.worker.**  { *; }
+# WebRTC
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
