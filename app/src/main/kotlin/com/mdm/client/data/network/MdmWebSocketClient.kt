@@ -9,6 +9,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.annotations.SerializedName
 import com.mdm.client.BuildConfig
 import com.mdm.client.commands.handlers.InputInjectionHandler
+import com.mdm.client.core.ClientInfo
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.*
@@ -105,7 +106,13 @@ class MdmWebSocketClient(
 
     private fun performConnection() {
 
-        val request = Request.Builder().url(wsUrl).header("Device-Token", token).build()
+        val request =
+                Request.Builder()
+                        .url(wsUrl)
+                        .header("Device-Token", token)
+                        .header(ClientInfo.HEADER_PROTOCOL, ClientInfo.PROTOCOL_VERSION.toString())
+                        .header(ClientInfo.HEADER_APP_VERSION, ClientInfo.appVersion)
+                        .build()
 
         webSocket =
                 client.newWebSocket(

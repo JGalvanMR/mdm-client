@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
 import com.mdm.client.BuildConfig
+import com.mdm.client.core.ClientInfo
 import com.mdm.client.core.MdmResult
 import com.mdm.client.data.models.*
 import java.net.SocketTimeoutException
@@ -41,7 +42,13 @@ class ApiClient {
                         .retryOnConnectionFailure(true)
                         .addInterceptor(logging)
                         .addInterceptor { chain ->
-                                val req = chain.request()
+                                // Toda petición declara versión de protocolo y de app (ver ClientInfo)
+                                val req =
+                                        chain.request()
+                                                .newBuilder()
+                                                .header(ClientInfo.HEADER_PROTOCOL, ClientInfo.PROTOCOL_VERSION.toString())
+                                                .header(ClientInfo.HEADER_APP_VERSION, ClientInfo.appVersion)
+                                                .build()
                                 val resp = chain.proceed(req)
                                 if (!resp.isSuccessful)
                                         Log.w(TAG, "HTTP ${resp.code} en ${req.url.encodedPath}")
