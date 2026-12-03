@@ -13,7 +13,8 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="MDM Agent"
-        android:textSize="22sp"
+        android:accessibilityHeading="true"
+        android:textSize="24sp"
         android:textStyle="bold"
         android:textColor="@color/text_primary"
         app:layout_constraintTop_toTopOf="parent"
@@ -51,7 +52,7 @@
 
             <TextView
                 android:text="ESTADO DEL SERVICIO"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textColor="@color/text_secondary"
                 android:letterSpacing="0.1"
                 android:layout_width="wrap_content"
@@ -68,6 +69,7 @@
                     android:id="@+id/viewStatusDot"
                     android:layout_width="10dp"
                     android:layout_height="10dp"
+                    android:importantForAccessibility="no"
                     android:background="@drawable/ic_mdm_status" />
 
                 <TextView
@@ -75,6 +77,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Iniciando..."
+                    android:accessibilityLiveRegion="polite"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp"
                     android:layout_marginStart="8dp" />
@@ -103,7 +106,7 @@
 
             <TextView
                 android:text="DISPOSITIVO"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textColor="@color/text_secondary"
                 android:letterSpacing="0.1"
                 android:layout_width="wrap_content"
@@ -168,7 +171,7 @@
 
             <TextView
                 android:text="ESTADO MDM"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textColor="@color/text_secondary"
                 android:letterSpacing="0.1"
                 android:layout_width="wrap_content"
@@ -245,6 +248,7 @@
         android:id="@+id/btnGrantPermission"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:visibility="gone"
         android:text="Conceder permiso de captura"
         android:layout_marginTop="16dp" />
 

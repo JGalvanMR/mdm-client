@@ -170,7 +170,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvKioskStatus.apply {
             val k = prefs.kioskModeEnabled
             text = if (k) "Kiosk: ✓ Activo" else "Kiosk: Desactivado"
-            setTextColor(if (k) Color.parseColor("#00D897") else Color.parseColor("#7B7F8E"))
+            setTextColor(if (k) Color.parseColor("#00D897") else Color.parseColor("#9296A6"))
         }
 
         binding.tvCameraStatus.apply {
