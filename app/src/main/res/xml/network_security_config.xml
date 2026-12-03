@@ -9,6 +9,8 @@
         <!-- Reemplaza con la IP real de tu PC -->
         <domain includeSubdomains="false">192.168.123.155</domain>
         <domain includeSubdomains="false">189.206.160.206</domain>
+        <!-- Servidor de pruebas (IIS, red interna) -->
+        <domain includeSubdomains="false">192.168.123.244</domain>
     </domain-config>
 
     <base-config cleartextTrafficPermitted="false">

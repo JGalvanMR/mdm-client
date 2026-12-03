@@ -17,7 +17,7 @@ android {
         versionName     = "1.0.0"
 
         // ── Configuración de servidor ─────────────────────────────────────────
-        buildConfigField("String", "SERVER_URL", "\"http://192.168.123.155:5000\"")
+        buildConfigField("String", "SERVER_URL", "\"http://192.168.123.244:5200\"")
         buildConfigField("String", "ADMIN_KEY", "\"\"")
         buildConfigField("long", "POLL_INTERVAL_MS", "30000L")
         buildConfigField("long", "HEARTBEAT_INTERVAL_MS", "60000L")
